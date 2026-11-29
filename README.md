@@ -1,22 +1,71 @@
 # SpecLock
 
-**English** | [简体中文](README.zh-CN.md) · [Full walkthrough (YouTube)](https://youtu.be/ZKFB6Ni0aZ4) · [v0.31.0](docs/development/release-0.31.0.md)
+**English** | [简体中文](README.zh-CN.md) · [Full walkthrough (YouTube)](https://youtu.be/ZKFB6Ni0aZ4) · [v0.31.0](docs/development/release-0.31.0.md) · Python 3.9+ & SQLite (zero third-party deps)
 
-**Your coding agent says the tests passed. SpecLock requires the results before it accepts a review.**
+**Stop coding agents from claiming "tests passed" on stale or unverified code.**
 
-SpecLock is an AI development workflow plugin for **Codex, Claude Code, and Cursor**. It ties task cards, human approvals, implementation steps, and verification results together. Scope the process to the risk, require current evidence to move forward, and leave final acceptance to a person.
+SpecLock is a deterministic workflow gate for **Claude Code, Codex, and Cursor** — backed by host hooks, a local SQLite state machine, and SHA-256 workspace snapshots. There is no `mark-pass` command: the engine runs your checks itself, invalidates receipts the moment a file changes, and leaves final acceptance to a human.
 
-[Quick start](#quick-start-run-auth-r03) · [Workflow at a glance](#workflow-at-a-glance) · [What you get](#what-you-get-at-the-end-of-a-task) · [OpenSpec and Superpowers](#how-it-compares-to-openspec-and-superpowers)
-
-![SpecLock Architecture](docs/images/architecture.en.png)
+[Install](#install) · [Try the example](#try-it-without-touching-your-repo) · [Workflow at a glance](#workflow-at-a-glance) · [How it compares](#how-it-compares)
 
 ![SpecLock Gate Interception and Dashboard Demo](docs/images/speclock-demo.en.gif)
 
-*9-second preview: failed E2E check blocks progress → code edit invalidates SHA-256 evidence → real Dashboard waits for human acceptance ([Watch full walkthrough](https://youtu.be/ZKFB6Ni0aZ4))*
+*9-second preview: failed E2E check blocks progress → editing a file invalidates the SHA-256 receipt → live read-only Dashboard waits for human acceptance ([Watch full walkthrough](https://youtu.be/ZKFB6Ni0aZ4)).*
 
-## Quick start: run `AUTH-R03`
+## Why SpecLock?
 
-Try adding token expiry and revocation in an example project, without touching your own code.
+- **No `mark-pass` — only real check exits bound to current code.** SpecLock runs your configured `verify` commands directly (`argv`, no shell strings), records exit codes, and binds them to a SHA-256 snapshot of your workspace. Edit one more file after a green run? The receipt turns `stale` automatically.
+- **Hard gates, not polite prompts.** Host hooks + a SQLite state machine block unapproved edits, unread project standards, skipped checks, and silently dropped review findings — and survive session handoffs.
+- **Right-sized process, human sign-off.** Scope work into **Light / Standard / Full** tiers. Agents stop at *Review Passed, Pending Human Acceptance* — they never check off your task card.
+
+## How it compares
+
+| Capability | Prompts / `CLAUDE.md` | [OpenSpec](https://github.com/Fission-AI/OpenSpec) / [Superpowers](https://github.com/obra/superpowers) | **SpecLock** |
+| --- | :---: | :---: | :---: |
+| Spec, planning & skill guidance | Soft | Yes | Yes |
+| Blocks edits before approval / reading standards | No | No | **Yes** (host hooks) |
+| Runs checks itself (no `mark-pass` escape) | No | No | **Yes** (`argv` runner) |
+| Auto-invalidates receipts on any file edit | No | No | **Yes** (SHA-256 snapshot) |
+| Survives session / agent handoff via state machine | No | Docs / memory | **Yes** (SQLite + CAS) |
+| Local read-only progress & evidence dashboard | No | No | **Yes** |
+
+> **Scope honesty:** Hooks guard the tool paths routed through enabled host callbacks. SpecLock is an engineering workflow gate, not a tamper-proof security sandbox. Integration tests do not replace a full test in a real client session.
+
+Powered by **host hooks, a SQLite state machine, and SHA-256 file fingerprints**. See the [engine protocol and CLI](docs/development/workflow-engine.md#cli-示例).
+
+## Install
+
+Requires **Python 3.9+** and **Git** (stdlib only, no `pip install`). Start with `workflow-core`; optional plugins can be added later.
+
+### Claude Code
+
+```bash
+claude plugin marketplace add lvzhiyi/speclock
+claude plugin install workflow-core@speclock
+```
+
+### Codex
+
+```bash
+codex plugin marketplace add lvzhiyi/speclock --ref main
+codex plugin add workflow-core@speclock
+```
+
+After installing or updating in Codex, trust and enable the plugin's hooks in `/hooks` or **Settings → Hooks** and start a new session. If confirmations are not recorded, check hook trust before retrying; see [tier selection and approval](plugins/workflow-core/skills/workflow/SKILL.md#在-agent-窗口定档).
+
+### Cursor
+
+Add this repo as a marketplace and select `workflow-core`, or load `plugins/workflow-core` locally. See the [Cursor adapter guide](docs/development/cursor-adapter.md#安装与检查).
+
+### Use in your own repo
+
+1. Run `/workflow-core:init` (Codex: `$workflow-core:init`) once to generate and review `ai-workflow.yaml`, required standards, and check commands.
+2. Start any task with `/workflow-core:workflow <task ID or short request>` (Codex: `$workflow-core:workflow ...`). For a full PRD, run [`prd-breakdown`](plugins/workflow-core/skills/prd-breakdown/SKILL.md) first; for cards marked pending confirmation or with unclear scope, run [`clarify`](plugins/workflow-core/skills/clarify/SKILL.md) (`workflow-core:clarify`) first to converge decisions and update the card.
+3. Optional: open the live local dashboard anytime with `/workflow-core:dashboard on` (Codex: `$workflow-core:dashboard on`). For an interrupted task, give the next session its task ID and [handoff notes](plugins/workflow-core/skills/handoff/SKILL.md), if available.
+
+## Try it without touching your repo
+
+Try adding token expiry and revocation (`AUTH-R03`) in an example project, without touching your own code.
 
 1. Clone SpecLock and enter the example directory:
 
@@ -26,24 +75,26 @@ Try adding token expiry and revocation in an example project, without touching y
    cd ./examples/speclock-codex-test
    ```
 
-2. [Install `workflow-core` in Codex](#codex) and open the example directory in Codex. The example is already configured; skip `init`.
-3. Start a new Codex session and trust and enable the SpecLock hooks in `/hooks` or **Settings → Hooks**. First, send:
+2. [Install `workflow-core`](#install) in **Claude Code** or **Codex**, and open `./examples/speclock-codex-test`. The example is already configured; skip `init`. (In Codex, trust and enable the SpecLock hooks in `/hooks` or **Settings → Hooks** and start a new session.)
+3. Open the read-only local Dashboard in the session:
 
    ```text
-   $workflow-core:dashboard on
+   Claude Code: /workflow-core:dashboard on
+   Codex:       $workflow-core:dashboard on
    ```
 
    Open the returned local URL in your browser and leave the dashboard open to follow the task from the start.
 
-4. Return to the same Codex session and send:
+4. Return to the same session and start `AUTH-R03`:
 
    ```text
-   $workflow-core:workflow Run AUTH-R03
+   Claude Code: /workflow-core:workflow Run AUTH-R03
+   Codex:       $workflow-core:workflow Run AUTH-R03
    ```
 
 5. Confirm the **Full** tier and approve the proposal after reviewing it. Once the required checks and review pass, the task card will say **Review Passed, Pending Human Acceptance**. It will not be checked off automatically.
 
-> Want to test requirement clarification first? Send `$workflow-core:clarify AUTH-R04` in the same example directory to walk through a `grill-me`-style decision-tree interview on a pending-clarification card before kicking off implementation.
+> Want to test requirement clarification first? Send `/workflow-core:clarify AUTH-R04` (Codex: `$workflow-core:clarify AUTH-R04`) in the same example directory to walk through a `grill-me`-style decision-tree interview on a pending-clarification card before kicking off implementation.
 
 <details>
 <summary>Watch the full end-to-end walkthrough on YouTube</summary>
@@ -53,6 +104,8 @@ Try adding token expiry and revocation in an example project, without touching y
 </details>
 
 ## Workflow at a glance
+
+![SpecLock Architecture](docs/images/architecture.en.png)
 
 | Stage | What happens |
 | --- | --- |
@@ -64,7 +117,7 @@ Try adding token expiry and revocation in an example project, without touching y
 | **5. Review on two axes** | Review a fixed set of task changes without editing code. **Spec** checks for missing, extra, or incorrect behavior and gaps in acceptance coverage. **Standards** checks project conventions, terminology, and code quality. Every tier must pass both; after fixing and re-verifying, explicitly close each required finding by the same ID instead of dropping it from the report. |
 | **6. Hand off for human acceptance** | When review passes, a linked task card is updated to “review passed, awaiting human acceptance.” The agent hands over the evidence and coverage gaps without checking off the card. |
 
-**Open the Dashboard at any time.** Send `$workflow-core:dashboard on` separately in Codex, then open the local URL it returns. The read-only dashboard shows the tier, implementation todos, failures or open decisions, verification results, and review evidence. Confirmations and approvals still happen in the agent's chat.
+**Open the Dashboard at any time.** Send `/workflow-core:dashboard on` in Claude Code (or `$workflow-core:dashboard on` in Codex), then open the local URL it returns. The read-only dashboard shows the tier, implementation todos, failures or open decisions, verification results, and review evidence. Confirmations and approvals still happen in the agent's chat.
 
 ## What you get at the end of a task
 
@@ -75,51 +128,6 @@ SpecLock does not leave you with just "done." You get a record you can check aga
 - **Handoffs that survive a new session.** A new session or agent resumes from the engine state, not from chat memory: approved proposals stay valid, but it must reread the standards and earn fresh verification results.
 
 Evidence is stored locally in `.speclock/` and is not committed. For team review, rerun the same `verify` checks on the PR in CI. See [Verifiable evidence and handoffs](docs/evidence-and-handoff.md) (Chinese).
-
-## How it compares to OpenSpec and Superpowers
-
-**SpecLock can block a step, show where work stands, and back up the result with evidence.** [OpenSpec](https://github.com/Fission-AI/OpenSpec) organizes work around change specifications and makes post-implementation verification optional in its default workflow. [Superpowers](https://github.com/obra/superpowers) uses skills to require verification before the agent reports completion. SpecLock adds **gates enforced by a project-level engine**: the agent cannot advance the task just by saying it finished a step.
-
-**Why it matters:** The agent cannot start without the required approvals and reading, send changes to review with skipped checks or stale results, or pass review with unresolved required findings. Teams can catch problems earlier, cut rework, and track progress without digging through chat. At handoff, they can see which checks ran on the current code, what the results were, and which findings were resolved.
-
-- **Starting work requires clearance.** Every tier needs human confirmation of scope and tier. Full tasks also need separate approval of the current proposal. Missing, incomplete, or stale receipts for required reading block implementation.
-- **See progress without following the chat.** The read-only Dashboard shows the current step, what's blocking it, who needs to act next, and the verification and review evidence for this run.
-- **Results must match the current code.** The engine runs the required project checks, records their exit codes, and binds them to a workspace snapshot. Skipped or failed checks block review, as do results invalidated by changes to relevant code or configuration.
-- **Removing a finding from the report does not fix it, and passing review is not acceptance.** Both review axes must pass. On retry, required findings must be explicitly closed under the same axis and ID. A linked task card moves to “review passed, awaiting human acceptance”; only a person checks it off.
-
-**Host hooks, a SQLite state machine, and SHA-256 file fingerprints** back these gates. Hooks enforce them on covered tool paths; the engine stores approvals, read receipts, verification results, and review evidence per task round. See the [engine protocol and CLI](docs/development/workflow-engine.md#cli-示例).
-
-## Installation
-
-Use Python 3.9+ and Git. Start with `workflow-core`; extra plugins are optional.
-
-### Codex
-
-```bash
-codex plugin marketplace add lvzhiyi/speclock --ref main
-codex plugin add workflow-core@speclock
-```
-
-After installation or an update, trust and enable the plugin's hooks in `/hooks` or **Settings → Hooks** and start a new session. If confirmations are not recorded, check hook trust before retrying; see [tier selection and approval](plugins/workflow-core/skills/workflow/SKILL.md#在-agent-窗口定档).
-
-### Claude Code
-
-```bash
-claude plugin marketplace add lvzhiyi/speclock
-claude plugin install workflow-core@speclock
-```
-
-### Cursor
-
-Add this repo as a marketplace and select `workflow-core`, or load `plugins/workflow-core` locally. See the [Cursor adapter guide](docs/development/cursor-adapter.md#安装与检查).
-
-**Scope:** Hooks apply only to the tool paths the host actually routes through enabled callbacks. SpecLock is not a security sandbox. Integration tests do not replace a full test in a real client session.
-
-## Use it in your project
-
-1. Run `workflow-core:init` once per project (Codex: `$workflow-core:init`; Claude Code: `/workflow-core:init`). Review the proposed `ai-workflow.yaml`, required standards, and check commands.
-2. Use `workflow-core:workflow` with a task ID or a short request. For a full PRD, use [`prd-breakdown`](plugins/workflow-core/skills/prd-breakdown/SKILL.md) first; for cards still marked pending confirmation or with unclear scope, run [`clarify`](plugins/workflow-core/skills/clarify/SKILL.md) (`workflow-core:clarify`) first to converge decisions and update the card.
-3. For an interrupted task, give the next session its task ID and [handoff notes](plugins/workflow-core/skills/handoff/SKILL.md), if available.
 
 ## More
 
